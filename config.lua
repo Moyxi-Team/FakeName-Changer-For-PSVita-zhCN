@@ -1,3 +1,3 @@
--- Bubble Faker 2.0
--- All-bubble LiveArea title editor.
--- Based on working FakeName Changer/LPP package layout.
+-- 气泡改名助手 2.0
+-- 全部 LiveArea 气泡名称编辑器
+-- 沿用 FakeName Changer / LPP 的可用打包结构

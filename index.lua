@@ -1,11 +1,13 @@
--- FakeName Changer - ALL BUBBLES EDITOR
--- Edits ur0:shell/db/app.db display titles only.
--- PARAM.SFO / app internals are untouched.
+-- 气泡改名助手（简体中文分支）—— 全部气泡名称编辑器
+-- 仅修改 ur0:shell/db/app.db 里的显示名称。
+-- 不改动各游戏的 PARAM.SFO 与应用内部数据。
 
 local APP_DB = "ur0:shell/db/app.db"
 local DATA_DIR = "ux0:/data/FakeNameChanger"
 local ORIGINAL_BACKUP = DATA_DIR .. "/app_original_first_run.db"
 local LAST_BACKUP = DATA_DIR .. "/app_before_last_patch.db"
+local TITLE_BACKUP = DATA_DIR .. "/titles_before_last_patch.tsv"
+local ORIGINAL_TITLE_BACKUP = DATA_DIR .. "/titles_original_first_run.tsv"
 local AUTO_REBOOT_AFTER_PATCH = false
 local PAGE_SIZE = 11
 
@@ -23,7 +25,30 @@ local PANEL = Color.new(16,16,17,245)
 local PANEL_SOFT = Color.new(26,24,24,230)
 local SEL   = Color.new(86,22,28,245)
 local LINE  = Color.new(88,80,76,255)
+
 local MENU_BG = nil
+
+-- ===== 中文字体支持（精简 TTF 子集） =====
+local CJK_FONT = "app0:/cjk.ttf"
+local cjkFont = nil
+local cjkReady = false
+local function init_cjk_font()
+    if Font == nil or Font.load == nil then return end
+    local ok, f = pcall(Font.load, CJK_FONT)
+    if ok and f ~= nil then
+        cjkFont = f
+        -- 不设字号：Font.load 默认 size=16/scale=0.919，与系统 debugPrint 视觉一致，布局不变
+        cjkReady = true
+    end
+end
+-- 统一文本输出：优先中文字体，失败时退回系统字体
+function txt(x, y, str, color)
+    if cjkReady and cjkFont ~= nil then
+        local ok = pcall(Font.print, cjkFont, x, y, str, color)
+        if ok then return end
+    end
+    Graphics.debugPrint(x, y, str, color)
+end
 
 local function load_theme_assets()
     local ok, img
@@ -68,6 +93,7 @@ local hold_left = 0
 local hold_right = 0
 local pending_reboot = false
 local home_locked = false
+local confirm_box = nil
 
 local function safe_tostring(v)
     if v == nil then return "" end
@@ -92,21 +118,120 @@ local function ensure_data_dir()
     end
 end
 
+local export_title_map
+local import_title_map
+
 local function backup_original_once()
     ensure_data_dir()
     if not System.doesFileExist(ORIGINAL_BACKUP) then
         System.copyFile(APP_DB, ORIGINAL_BACKUP)
     end
+    if export_title_map ~= nil and not System.doesFileExist(ORIGINAL_TITLE_BACKUP) then
+        export_title_map(ORIGINAL_TITLE_BACKUP)
+    end
 end
 
 local function backup_before_patch()
     ensure_data_dir()
+    if export_title_map ~= nil then
+        export_title_map(TITLE_BACKUP)
+    end
+    -- Legacy full DB backup is kept only as an emergency copy.
+    -- Normal restore now restores title fields only and does not replace app.db.
     System.copyFile(APP_DB, LAST_BACKUP)
     backup_original_once()
 end
 
 local function open_db()
     return Database.open(APP_DB)
+end
+
+local function write_text_file(path, content)
+    local ok = false
+    if System ~= nil and System.openFile ~= nil then
+        local success, handle = pcall(System.openFile, path, FCREATE)
+        if success and handle ~= nil then
+            pcall(System.writeFile, handle, content, string.len(content))
+            pcall(System.closeFile, handle)
+            ok = true
+        end
+    end
+    return ok
+end
+
+local function read_text_file(path)
+    if System == nil or System.openFile == nil or not System.doesFileExist(path) then
+        return nil
+    end
+
+    local size = 262144
+    if System.statFile ~= nil then
+        local ok_stat, stat = pcall(System.statFile, path)
+        if ok_stat and stat ~= nil then
+            local s = stat.size or stat.filesize or stat.fileSize
+            if s ~= nil and tonumber(s) ~= nil and tonumber(s) > 0 then
+                size = tonumber(s)
+            end
+        end
+    end
+
+    local ok_open, handle = pcall(System.openFile, path, FREAD)
+    if not ok_open or handle == nil then return nil end
+
+    local ok_read, data = pcall(System.readFile, handle, size)
+    pcall(System.closeFile, handle)
+
+    if ok_read then return data end
+    return nil
+end
+
+export_title_map = function(path)
+    local db = open_db()
+    local q = "SELECT titleId, title FROM tbl_appinfo_icon " ..
+              "WHERE titleId IS NOT NULL AND title IS NOT NULL " ..
+              "ORDER BY titleId COLLATE NOCASE"
+    local rows = Database.execQuery(db, q)
+    Database.close(db)
+
+    if rows == nil then return false end
+
+    local out = {}
+    for i=1,#rows do
+        local id = rows[i].titleId or rows[i].titleid or rows[i].TITLEID
+        local title = rows[i].title or rows[i].TITLE
+        if id ~= nil and title ~= nil then
+            out[#out + 1] = clean_display_text(id) .. "\t" .. clean_display_text(title)
+        end
+    end
+
+    return write_text_file(path, table.concat(out, "\n"))
+end
+
+import_title_map = function(path)
+    local data = read_text_file(path)
+    if data == nil or data == "" then
+        return false, 0
+    end
+
+    local db = open_db()
+    local count = 0
+
+    for line in string.gmatch(data, "[^\r\n]+") do
+        local sep = string.find(line, "\t")
+        if sep ~= nil then
+            local id = string.sub(line, 1, sep - 1)
+            local title = string.sub(line, sep + 1)
+            if id ~= "" and title ~= "" then
+                local q = "UPDATE tbl_appinfo_icon SET title = '" .. sql_escape(title) ..
+                          "' WHERE titleId = '" .. sql_escape(id) .. "'"
+                Database.execQuery(db, q)
+                count = count + 1
+            end
+        end
+    end
+
+    Database.close(db)
+    return true, count
 end
 
 local function load_bubbles()
@@ -129,7 +254,7 @@ local function load_bubbles()
     end
 
     if #bubbles < 1 then
-        status = "No bubbles found. app.db access may be blocked."
+        status = "未找到气泡，app.db 可能无法访问"
         selected = 1
         scroll = 1
     else
@@ -153,9 +278,9 @@ local function draw_line(x1, x2, y1, y2, c)
 end
 
 local function draw_label(x, y, s, c, bold)
-    Graphics.debugPrint(x, y, s, c)
+    txt(x, y, s, c)
     if bold then
-        Graphics.debugPrint(x + 1, y, s, c)
+        txt(x + 1, y, s, c)
     end
 end
 
@@ -312,13 +437,13 @@ local function draw()
     Screen.clear(DARK)
     draw_bg()
 
-    draw_label(88, 16, "FakeName Changer", WHITE, true)
-    Graphics.debugPrint(88, 38, "Rename LiveArea bubble titles only. PARAM.SFO untouched.", WHITE)
+    draw_label(88, 16, "气泡改名助手", WHITE, true)
+    txt(88, 38, "仅修改桌面气泡名称，不动游戏本身 PARAM.SFO", WHITE)
     draw_top_status()
 
-    local count_text = "Loaded Bubbles: " .. #bubbles
+    local count_text = "已加载气泡: " .. #bubbles
     draw_label(74, 106, count_text, WHITE, true)
-    draw_label(372, 106, "Pick One & Press X", WHITE, true)
+    draw_label(372, 106, "选中后按叉键改名", WHITE, true)
     draw_scroll_arrows()
 
     local y = 136
@@ -327,28 +452,49 @@ local function draw()
         local row = bubbles[i]
         if i == selected then
             Graphics.fillRect(70, 890, y - 4, y + 17, SEL)
-            Graphics.debugPrint(84, y, "> " .. row.titleId .. "  |  " .. visible_title(row), GREEN)
+            txt(84, y, "> " .. row.titleId .. "  |  " .. visible_title(row), GREEN)
         else
-            Graphics.debugPrint(84, y, "  " .. row.titleId .. "  |  " .. visible_title(row), WHITE)
+            txt(84, y, "  " .. row.titleId .. "  |  " .. visible_title(row), WHITE)
         end
         y = y + 24
     end
 
-    draw_label(84, 416, "Controls", WHITE, true)
-    Graphics.debugPrint(84, 436, "Move: D-Pad / Left Stick", YELL)
-    Graphics.debugPrint(470, 436, "Page: L / R", YELL)
-    Graphics.debugPrint(84, 456, "X: Rename", YELL)
-    Graphics.debugPrint(470, 456, "□: Backup", YELL)
-    Graphics.debugPrint(84, 476, "Select: Refresh", YELL)
-    Graphics.debugPrint(470, 476, "Start: Apply / Reboot", YELL)
+    draw_label(84, 416, "按键说明（危险操作需二次确认）", WHITE, true)
+    txt(84, 436, "移动: 十字键 / 左摇杆", YELL)
+    txt(470, 436, "翻页: L / R 肩键", YELL)
+    txt(84, 456, "× 叉键: 改名", YELL)
+    txt(470, 456, "□ 方块键: 备份", YELL)
+    txt(84, 476, "选择键: 刷新列表", YELL)
+    txt(470, 476, "开始键: 应用并重启", YELL)
 
-    local hint_left = "Triangle: Restore + Reboot"
-    local hint_right = "Home Lock: After first save"
+    local hint_left = "△ 三角键: 恢复备份并重启"
+    local hint_right = "主页键: 首次保存后锁定"
     if pending_reboot then
-        hint_right = "Pending edits: Press START"
+        hint_right = "有改动待生效: 按开始键重启"
     end
-    Graphics.debugPrint(84, 496, hint_left, SILVER)
-    Graphics.debugPrint(470, 496, hint_right, SILVER)
+    txt(84, 496, hint_left, SILVER)
+    txt(470, 496, hint_right, SILVER)
+
+    -- 显示操作反馈（备份/恢复结果）
+    if status ~= nil and status ~= "" then
+        txt(84, 514, status, YELL)
+    end
+
+    -- ===== 操作确认框（覆盖在界面之上） =====
+    if confirm_box ~= nil then
+        Graphics.fillRect(0, 960, 0, 544, Color.new(0, 0, 0, 170))
+        Graphics.fillRect(180, 780, 170, 400, PANEL)
+        draw_line(180, 780, 170, 172, OXBLOOD)
+        draw_line(180, 780, 398, 400, OXBLOOD)
+        draw_line(180, 182, 170, 400, OXBLOOD)
+        draw_line(778, 780, 170, 400, OXBLOOD)
+        draw_label(210, 192, confirm_box.title, WHITE, true)
+        for i = 1, #confirm_box.lines do
+            txt(210, 228 + (i - 1) * 24, confirm_box.lines[i], SILVER)
+        end
+        txt(210, 344, "× 叉键: 确认执行", YELL)
+        txt(210, 368, "○ 圆圈键: 取消返回", YELL)
+    end
 
     Graphics.termBlend()
     Screen.flip()
@@ -409,8 +555,30 @@ local function lock_home_after_edit()
     return false
 end
 
+-- ===== 危险操作二次确认：叉键确认 / 圆圈键取消 =====
+local function ask_confirm(title, lines)
+    confirm_box = { title = title, lines = lines }
+    wait_release()
+    while true do
+        draw()
+        local pad = Controls.read()
+        if Controls.check(pad, SCE_CTRL_CROSS) and not Controls.check(oldpad, SCE_CTRL_CROSS) then
+            confirm_box = nil
+            wait_release()
+            return true
+        elseif (Controls.check(pad, SCE_CTRL_CIRCLE) or Controls.check(pad, SCE_CTRL_TRIANGLE))
+                and not (Controls.check(oldpad, SCE_CTRL_CIRCLE) or Controls.check(oldpad, SCE_CTRL_TRIANGLE)) then
+            confirm_box = nil
+            wait_release()
+            return false
+        end
+        oldpad = pad
+        Screen.waitVblankStart()
+    end
+end
+
 local function reboot_now(msg)
-    status = msg or "Rebooting..."
+    status = msg or "正在重启..."
     draw()
     System.wait(900)
     System.reboot()
@@ -418,12 +586,12 @@ end
 
 local function patch_selected_title(new_title)
     if #bubbles < 1 then
-        status = "No bubble selected."
+        status = "未选中任何气泡"
         return false
     end
     new_title = clean_display_text(new_title)
     if new_title == nil or new_title == "" then
-        status = "Canceled: empty title not applied."
+        status = "已取消：名称为空，未做修改"
         return false
     end
     if #new_title > 64 then new_title = string.sub(new_title, 1, 64) end
@@ -440,38 +608,45 @@ local function patch_selected_title(new_title)
     row.title = new_title
     pending_reboot = true
     if lock_home_after_edit() then
-        status = "Saved. Home locked. Edit more, then press START to reboot/apply."
+        status = "已保存并锁定主页键。改完后按开始键重启生效"
     else
-        status = "Saved. Home lock unavailable in this runtime. Press START to reboot."
+        status = "已保存。请按开始键重启生效"
     end
     return true
 end
 
 local function restore_last_backup()
-    if not System.doesFileExist(LAST_BACKUP) then
-        status = "No last backup found yet."
+    if import_title_map == nil or not System.doesFileExist(TITLE_BACKUP) then
+        status = "尚未找到名字备份，无法恢复"
         return false
     end
-    System.copyFile(LAST_BACKUP, APP_DB)
+
+    local ok, count = import_title_map(TITLE_BACKUP)
+    if not ok then
+        status = "名字恢复失败"
+        return false
+    end
+
+    load_bubbles()
     pending_reboot = true
     lock_home_after_edit()
-    status = "Restored last backup."
+    status = "已恢复 " .. tostring(count) .. " 个气泡名称"
     return true
 end
 
 local function make_manual_backup()
     backup_before_patch()
-    status = "Backup saved to ux0:/data/FakeNameChanger"
+    status = "名字备份已保存，另存完整数据库作应急"
 end
 
 local function ask_for_title(current_title)
     local initial = current_title or ""
     local ok_start = pcall(function()
-        Keyboard.start("FakeName Changer", initial, 64, TYPE_DEFAULT, MODE_TEXT, OPT_NO_AUTOCAP + OPT_NO_ASSISTANCE)
+        Keyboard.start("气泡改名助手", initial, 64, TYPE_DEFAULT, MODE_TEXT, OPT_NO_AUTOCAP + OPT_NO_ASSISTANCE)
     end)
 
     if not ok_start then
-        status = "Keyboard failed. This LPP runtime may not support it."
+        status = "键盘启动失败，当前运行环境可能不支持"
         return nil
     end
 
@@ -484,7 +659,7 @@ local function ask_for_title(current_title)
             return text
         elseif st == CANCELED then
             Keyboard.clear()
-            status = "Keyboard canceled."
+            status = "已取消输入"
             return nil
         end
         Screen.waitVblankStart()
@@ -507,6 +682,7 @@ local function handle_repeat(is_down, was_down, counter, first_delay, repeat_del
     return 0, false
 end
 
+init_cjk_font()
 load_theme_assets()
 ensure_data_dir()
 backup_original_once()
@@ -535,30 +711,61 @@ while true do
         end
     elseif Controls.check(pad, SCE_CTRL_SQUARE) and not Controls.check(oldpad, SCE_CTRL_SQUARE) then
         wait_release()
-        make_manual_backup()
+        if ask_confirm("确认备份", {
+            "将当前全部气泡名称导出成备份文件，",
+            "并另存一份完整数据库作应急。",
+            "本操作不会重启主机。",
+        }) then
+            make_manual_backup()
+        else
+            status = "已取消备份，未做任何修改"
+        end
     elseif Controls.check(pad, SCE_CTRL_TRIANGLE) and not Controls.check(oldpad, SCE_CTRL_TRIANGLE) then
         wait_release()
-        local ok = restore_last_backup()
-        draw()
-        if ok then
-            reboot_now("Backup restored. Rebooting...")
+        if not System.doesFileExist(TITLE_BACKUP) then
+            status = "尚未找到名字备份，无法恢复"
+        elseif ask_confirm("确认恢复备份并重启", {
+            "将用最近一次的名字备份覆盖当前气泡名称，",
+            "随后立即重启主机。",
+            "尚未重启生效的改动会丢失。",
+        }) then
+            local ok = restore_last_backup()
+            draw()
+            if ok then
+                reboot_now("备份已恢复，正在重启...")
+            end
+        else
+            status = "已取消恢复，未重启"
         end
     elseif Controls.check(pad, SCE_CTRL_SELECT) and not Controls.check(oldpad, SCE_CTRL_SELECT) then
         wait_release()
         load_bubbles()
     elseif Controls.check(pad, SCE_CTRL_START) and not Controls.check(oldpad, SCE_CTRL_START) then
         wait_release()
+        local reboot_lines
         if pending_reboot then
-            reboot_now("Rebooting now so LiveArea refreshes...")
+            reboot_lines = {
+                "将重启主机，使刚才修改的气泡名称生效。",
+                "重启前请确认已完成全部改名。",
+            }
         else
-            reboot_now("No pending edits. Rebooting anyway...")
+            reboot_lines = { "当前没有待生效的改动，仍将重启主机。" }
+        end
+        if ask_confirm("确认重启主机", reboot_lines) then
+            if pending_reboot then
+                reboot_now("正在重启以刷新桌面气泡...")
+            else
+                reboot_now("没有待生效的改动，仍将重启...")
+            end
+        else
+            status = "已取消重启"
         end
     elseif Controls.check(pad, SCE_CTRL_CIRCLE) and not Controls.check(oldpad, SCE_CTRL_CIRCLE) then
         wait_release()
         if pending_reboot then
-            status = "Exit blocked. Press START to reboot/apply changes."
+            status = "请按开始键重启以应用改动"
         else
-            status = "Exit disabled. Press START to reboot."
+            status = "请按开始键重启"
         end
     else
         hold_up, prev_up = handle_repeat(up_now and not down_now, prev_up, hold_up, 16, 3, function() move_selection(-1) end)
