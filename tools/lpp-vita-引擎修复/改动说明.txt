@@ -1,0 +1,14 @@
+引擎补丁源码（全中文说明）
+
+utils.cpp
+  lpp-vita 源文件 source/include/utils.cpp 的修改版。
+  把 utf2ascii / ascii2utf 改为标准 UTF-8 ↔ UTF-16 互转，
+  详见仓库根目录《引擎修复说明.md》第三节。
+
+luaKeyboard.cpp
+  lpp-vita 源文件 source/luaKeyboard.cpp 的修改版。
+  唯一改动是 lua_input() 的 res 缓冲区从 2049 字节扩大到 2048*3+1 字节，
+  避免系统输入法回传中文 UTF-8 时溢出；其余保持上游原样。
+
+原版eboot备份说明.txt
+  回退方法说明。

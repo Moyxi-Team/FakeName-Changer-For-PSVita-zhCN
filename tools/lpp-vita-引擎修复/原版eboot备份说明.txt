@@ -1,0 +1,14 @@
+回退到原版引擎
+
+原版 eboot.bin：3,809,253 字节，MD5 5ea134feaf208a27b47aa5bba0edd581
+修复版 eboot.bin：4,403,625 字节，MD5 613ece365346fac74d609e2948bd92b3
+
+回退步骤：
+1. 退出应用，回到 VitaShell 并开启 FTP。
+2. 用 FTP 覆盖 ux0:/app/BUBF00001/eboot.bin 为原版文件。
+3. 同时把 index.lua 换回选字器版（历史成品 VPK 内），或直接在 VitaShell 里
+   重装历史版本的 VPK。
+4. 重新打开气泡确认。
+
+历史成品 VPK 保留在 PSV 工具目录 uma0:/工具/系统与破解/气泡改名（FakeName Changer）/ 下，
+文件名带「带反馈版」字样；更早的崩溃版与无确认版另存为 .bak_ 备份。
