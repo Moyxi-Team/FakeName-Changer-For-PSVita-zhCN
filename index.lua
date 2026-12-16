@@ -489,7 +489,7 @@ local function draw()
 
     local count_text = "已加载气泡: " .. #bubbles
     draw_label(74, 106, count_text, WHITE, true)
-    draw_label(372, 106, "选中后按叉键改名", WHITE, true)
+    draw_label(372, 106, "选中后按圆圈键改名", WHITE, true)
     draw_scroll_arrows()
 
     local y = 136
@@ -508,10 +508,10 @@ local function draw()
     draw_label(84, 416, "按键说明 - 危险操作需二次确认", WHITE, true)
     txt(84, 436, "移动: 十字键 / 左摇杆", YELL)
     txt(470, 436, "翻页: L / R 肩键", YELL)
-    txt(84, 456, "× 叉键: 改名", YELL)
+    txt(84, 456, "○ 圆圈键: 改名", YELL)
     txt(470, 456, "□ 方块键: 备份", YELL)
-    txt(84, 476, "选择键: 刷新列表", YELL)
-    txt(470, 476, "开始键: 应用", YELL)
+    txt(84, 476, "× 叉键: 返回退出", YELL)
+    txt(470, 476, "选择键: 刷新 / 开始键: 应用", YELL)
 
     local hint_left = "△ 三角键: 恢复备份"
     local hint_right = "主页键: 按 PS 可直接退出，改动实时生效"
@@ -538,8 +538,8 @@ local function draw()
         for i = 1, #confirm_box.lines do
             txt(210, 228 + (i - 1) * 24, confirm_box.lines[i], SILVER)
         end
-        txt(210, 344, "× 叉键: 确认执行", YELL)
-        txt(210, 368, "○ 圆圈键: 取消返回", YELL)
+        txt(210, 344, "○ 圆圈键: 确认执行", YELL)
+        txt(210, 368, "× 叉键: 取消返回", YELL)
     end
 
     Graphics.termBlend()
@@ -591,19 +591,19 @@ local function lock_home_after_edit()
     return false
 end
 
--- ===== 危险操作二次确认：叉键确认 / 圆圈键取消 =====
+-- ===== 危险操作二次确认：圆圈键确认 / 叉键返回 =====
 local function ask_confirm(title, lines)
     confirm_box = { title = title, lines = lines }
     wait_release()
     while true do
         draw()
         local pad = Controls.read()
-        if Controls.check(pad, SCE_CTRL_CROSS) and not Controls.check(oldpad, SCE_CTRL_CROSS) then
+        if Controls.check(pad, SCE_CTRL_CIRCLE) and not Controls.check(oldpad, SCE_CTRL_CIRCLE) then
             confirm_box = nil
             wait_release()
             return true
-        elseif (Controls.check(pad, SCE_CTRL_CIRCLE) or Controls.check(pad, SCE_CTRL_TRIANGLE))
-                and not (Controls.check(oldpad, SCE_CTRL_CIRCLE) or Controls.check(oldpad, SCE_CTRL_TRIANGLE)) then
+        elseif (Controls.check(pad, SCE_CTRL_CROSS) or Controls.check(pad, SCE_CTRL_TRIANGLE))
+                and not (Controls.check(oldpad, SCE_CTRL_CROSS) or Controls.check(oldpad, SCE_CTRL_TRIANGLE)) then
             confirm_box = nil
             wait_release()
             return false
@@ -652,7 +652,7 @@ local function patch_selected_title(new_title)
             "名字已实时生效，桌面立即更新，不用重启。",
             "注意：重建数据库会恢复成原来的名字。",
             "建议备份当前名字，重建后可按 △ 恢复。",
-            "是否现在备份？ × 备份 / ○ 暂不",
+            "是否现在备份？ ○ 备份 / × 暂不",
         }) then
             backup_before_patch() -- 备份改名后的当前状态
             status = "已备份当前名字，重建数据库后可按 △ 恢复"
@@ -753,7 +753,7 @@ while true do
     local left_now = Controls.check(pad, SCE_CTRL_LTRIGGER) or analogX < 110
     local right_now = Controls.check(pad, SCE_CTRL_RTRIGGER) or analogX > 146
 
-    if Controls.check(pad, SCE_CTRL_CROSS) and not Controls.check(oldpad, SCE_CTRL_CROSS) then
+    if Controls.check(pad, SCE_CTRL_CIRCLE) and not Controls.check(oldpad, SCE_CTRL_CIRCLE) then
         wait_release()
         if #bubbles > 0 then
             local row = bubbles[selected]
@@ -805,9 +805,9 @@ while true do
         else
             status = "已取消应用"
         end
-    elseif Controls.check(pad, SCE_CTRL_CIRCLE) and not Controls.check(oldpad, SCE_CTRL_CIRCLE) then
+    elseif Controls.check(pad, SCE_CTRL_CROSS) and not Controls.check(oldpad, SCE_CTRL_CROSS) then
         wait_release()
-        status = "改名实时生效，不重启，重建数据库会恢复，按 □ 备份"
+        System.exit()
     else
         hold_up, prev_up = handle_repeat(up_now and not down_now, prev_up, hold_up, 16, 3, function() move_selection(-1) end)
         hold_down, prev_down = handle_repeat(down_now and not up_now, prev_down, hold_down, 16, 3, function() move_selection(1) end)
