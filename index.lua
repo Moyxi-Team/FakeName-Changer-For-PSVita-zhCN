@@ -513,9 +513,9 @@ local function draw()
     txt(470, 476, "开始键: 应用并重启", YELL)
 
     local hint_left = "△ 三角键: 恢复备份并重启"
-    local hint_right = "主页键: 首次保存后锁定"
+    local hint_right = "主页键: 按 PS 可直接退出"
     if pending_reboot then
-        hint_right = "有改动待生效: 按开始键重启"
+        hint_right = "改动已保存: 按 PS 退出，重启后生效"
     end
     txt(84, 496, hint_left, SILVER)
     txt(470, 496, hint_right, SILVER)
@@ -586,17 +586,7 @@ local function page_selection(delta)
 end
 
 local function lock_home_after_edit()
-    if home_locked then return true end
-    local ok = false
-    if Controls ~= nil and Controls.lockHomeButton ~= nil then
-        ok = pcall(function()
-            Controls.lockHomeButton()
-        end)
-    end
-    if ok then
-        home_locked = true
-        return true
-    end
+    -- 不锁定 PS 主页键：改完名可直接按 PS 退回主界面
     return false
 end
 
@@ -652,11 +642,7 @@ local function patch_selected_title(new_title)
 
     row.title = new_title
     pending_reboot = true
-    if lock_home_after_edit() then
-        status = "已保存并锁定主页键。改完后按开始键重启生效"
-    else
-        status = "已保存。请按开始键重启生效"
-    end
+    status = "已保存。可直接按 PS 退出，重启后生效"
     return true
 end
 
@@ -674,8 +660,7 @@ local function restore_last_backup()
 
     load_bubbles()
     pending_reboot = true
-    lock_home_after_edit()
-    status = "已恢复 " .. tostring(count) .. " 个气泡名称"
+    status = "已恢复 " .. tostring(count) .. " 个气泡名称（重启后生效）"
     return true
 end
 
@@ -688,8 +673,9 @@ local function ask_for_title(current_title)
     -- 引擎 eboot.bin 已修复 ascii2utf/utf2ascii，系统输入法可正常显示/输入中文
     local initial = utf8_safe_sub(clean_display_text(current_title or ""), 64)
     local ok_start = pcall(function()
+        -- 不能用 OPT_NO_ASSISTANCE：它禁用候选词转换，中文拼音将无法选字上屏
         Keyboard.start("气泡改名助手", initial, 64, TYPE_DEFAULT, MODE_TEXT,
-                       OPT_NO_AUTOCAP + OPT_NO_ASSISTANCE)
+                       OPT_NO_AUTOCAP)
     end)
     if not ok_start then
         status = "键盘启动失败，当前运行环境可能不支持"
@@ -741,7 +727,7 @@ load_bubbles()
 
 while true do
     draw()
-    if pending_reboot then lock_home_after_edit() end
+    -- 不锁 PS 键，按 PS 可直接回主界面
     local pad = Controls.read()
     local analogX, analogY = Controls.readLeftAnalog()
 
