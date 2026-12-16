@@ -94,6 +94,7 @@ local hold_right = 0
 local pending_reboot = false
 local home_locked = false
 local confirm_box = nil
+local save_reminder_shown = false -- 改名实时生效提醒只弹一次
 
 local function safe_tostring(v)
     if v == nil then return "" end
@@ -504,18 +505,18 @@ local function draw()
         y = y + 24
     end
 
-    draw_label(84, 416, "按键说明（危险操作需二次确认）", WHITE, true)
+    draw_label(84, 416, "按键说明 - 危险操作需二次确认", WHITE, true)
     txt(84, 436, "移动: 十字键 / 左摇杆", YELL)
     txt(470, 436, "翻页: L / R 肩键", YELL)
     txt(84, 456, "× 叉键: 改名", YELL)
     txt(470, 456, "□ 方块键: 备份", YELL)
     txt(84, 476, "选择键: 刷新列表", YELL)
-    txt(470, 476, "开始键: 应用并重启", YELL)
+    txt(470, 476, "开始键: 应用", YELL)
 
-    local hint_left = "△ 三角键: 恢复备份并重启"
-    local hint_right = "主页键: 按 PS 可直接退出"
+    local hint_left = "△ 三角键: 恢复备份"
+    local hint_right = "主页键: 按 PS 可直接退出，改动实时生效"
     if pending_reboot then
-        hint_right = "改动已保存: 按 PS 退出，重启后生效"
+        hint_right = "按 PS 可直接退出，改动实时生效，重建数据库会恢复"
     end
     txt(84, 496, hint_left, SILVER)
     txt(470, 496, hint_right, SILVER)
@@ -642,7 +643,23 @@ local function patch_selected_title(new_title)
 
     row.title = new_title
     pending_reboot = true
-    status = "已保存。可直接按 PS 退出，重启后生效"
+    status = "已改名，实时生效，不重启，重建数据库会恢复原名"
+
+    -- 首次改名后提醒一次：改动实时生效，但重建数据库会恢复；询问是否备份当前名字
+    if not save_reminder_shown then
+        save_reminder_shown = true
+        if ask_confirm("改名已实时生效", {
+            "名字已实时生效，桌面立即更新，不用重启。",
+            "注意：重建数据库会恢复成原来的名字。",
+            "建议备份当前名字，重建后可按 △ 恢复。",
+            "是否现在备份？ × 备份 / ○ 暂不",
+        }) then
+            backup_before_patch() -- 备份改名后的当前状态
+            status = "已备份当前名字，重建数据库后可按 △ 恢复"
+        else
+            status = "未备份。重建数据库会恢复原名"
+        end
+    end
     return true
 end
 
@@ -660,7 +677,7 @@ local function restore_last_backup()
 
     load_bubbles()
     pending_reboot = true
-    status = "已恢复 " .. tostring(count) .. " 个气泡名称（重启后生效）"
+    status = "已恢复 " .. tostring(count) .. " 个气泡名称，实时生效，不重启，重建数据库会恢复"
     return true
 end
 
@@ -751,7 +768,7 @@ while true do
         if ask_confirm("确认备份", {
             "将当前全部气泡名称导出成备份文件，",
             "并另存一份完整数据库作应急。",
-            "本操作不会重启主机。",
+            "本操作不用重启主机。",
         }) then
             make_manual_backup()
         else
@@ -761,49 +778,36 @@ while true do
         wait_release()
         if not System.doesFileExist(TITLE_BACKUP) then
             status = "尚未找到名字备份，无法恢复"
-        elseif ask_confirm("确认恢复备份并重启", {
-            "将用最近一次的名字备份覆盖当前气泡名称，",
-            "随后立即重启主机。",
-            "尚未重启生效的改动会丢失。",
+        elseif ask_confirm("确认恢复备份", {
+            "将用最近一次的名字备份覆盖当前气泡名称。",
+            "恢复后实时生效，不用重启主机。",
         }) then
             local ok = restore_last_backup()
             draw()
-            if ok then
-                reboot_now("备份已恢复，正在重启...")
+            if not ok then
+                status = "恢复失败"
             end
         else
-            status = "已取消恢复，未重启"
+            status = "已取消恢复"
         end
     elseif Controls.check(pad, SCE_CTRL_SELECT) and not Controls.check(oldpad, SCE_CTRL_SELECT) then
         wait_release()
         load_bubbles()
     elseif Controls.check(pad, SCE_CTRL_START) and not Controls.check(oldpad, SCE_CTRL_START) then
         wait_release()
-        local reboot_lines
-        if pending_reboot then
-            reboot_lines = {
-                "将重启主机，使刚才修改的气泡名称生效。",
-                "重启前请确认已完成全部改名。",
-            }
+        if ask_confirm("应用", {
+            "改动已是实时生效的，不用重启主机。",
+            "按确认将刷新列表以同步显示。",
+            "重建数据库会恢复原名，建议用 □ 备份。",
+        }) then
+            load_bubbles()
+            status = "已应用"
         else
-            reboot_lines = { "当前没有待生效的改动，仍将重启主机。" }
-        end
-        if ask_confirm("确认重启主机", reboot_lines) then
-            if pending_reboot then
-                reboot_now("正在重启以刷新桌面气泡...")
-            else
-                reboot_now("没有待生效的改动，仍将重启...")
-            end
-        else
-            status = "已取消重启"
+            status = "已取消应用"
         end
     elseif Controls.check(pad, SCE_CTRL_CIRCLE) and not Controls.check(oldpad, SCE_CTRL_CIRCLE) then
         wait_release()
-        if pending_reboot then
-            status = "请按开始键重启以应用改动"
-        else
-            status = "请按开始键重启"
-        end
+        status = "改名实时生效，不重启，重建数据库会恢复，按 □ 备份"
     else
         hold_up, prev_up = handle_repeat(up_now and not down_now, prev_up, hold_up, 16, 3, function() move_selection(-1) end)
         hold_down, prev_down = handle_repeat(down_now and not up_now, prev_down, hold_down, 16, 3, function() move_selection(1) end)
