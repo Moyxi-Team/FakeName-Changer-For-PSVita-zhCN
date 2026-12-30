@@ -170,7 +170,7 @@ local import_title_map
 local function backup_original_once()
     ensure_data_dir()
     if not System.doesFileExist(ORIGINAL_BACKUP) then
-        System.copyFile(APP_DB, ORIGINAL_BACKUP)
+        pcall(System.copyFile, APP_DB, ORIGINAL_BACKUP)
     end
     if export_title_map ~= nil and not System.doesFileExist(ORIGINAL_TITLE_BACKUP) then
         export_title_map(ORIGINAL_TITLE_BACKUP)
@@ -184,12 +184,14 @@ local function backup_before_patch()
     end
     -- Legacy full DB backup is kept only as an emergency copy.
     -- Normal restore now restores title fields only and does not replace app.db.
-    System.copyFile(APP_DB, LAST_BACKUP)
+    pcall(System.copyFile, APP_DB, LAST_BACKUP)
     backup_original_once()
 end
 
 local function open_db()
-    return Database.open(APP_DB)
+    local ok, db = pcall(Database.open, APP_DB)
+    if ok and db ~= nil then return db end
+    return nil
 end
 
 local function write_text_file(path, content)
@@ -233,13 +235,14 @@ end
 
 export_title_map = function(path)
     local db = open_db()
+    if db == nil then return false end
     local q = "SELECT titleId, title FROM tbl_appinfo_icon " ..
               "WHERE titleId IS NOT NULL AND title IS NOT NULL " ..
               "ORDER BY titleId COLLATE NOCASE"
-    local rows = Database.execQuery(db, q)
-    Database.close(db)
+    local ok, rows = pcall(Database.execQuery, db, q)
+    pcall(Database.close, db)
 
-    if rows == nil then return false end
+    if not ok or rows == nil then return false end
 
     local out = {}
     for i=1,#rows do
@@ -282,11 +285,19 @@ end
 
 local function load_bubbles()
     local db = open_db()
+    if db == nil then
+        status = "app.db 打开失败（可能被系统占用）"
+        return
+    end
     local q = "SELECT titleId, title FROM tbl_appinfo_icon " ..
               "WHERE titleId IS NOT NULL AND title IS NOT NULL " ..
               "ORDER BY title COLLATE NOCASE"
-    local rows = Database.execQuery(db, q)
-    Database.close(db)
+    local ok, rows = pcall(Database.execQuery, db, q)
+    pcall(Database.close, db)
+    if not ok then
+        status = "读取 app.db 失败（可能被系统占用）"
+        return
+    end
 
     bubbles = {}
     if rows then
@@ -547,9 +558,13 @@ local function draw()
 end
 
 local function wait_release()
+    -- 防护：某些运行环境/插件会让 Controls.read() 长时间非零，
+    -- 无上限等待会让所有功能键一起假死。最多等 90 帧（约 1.5 秒）后强制放行。
+    local frames = 0
     repeat
         Screen.waitVblankStart()
-    until Controls.read() == 0
+        frames = frames + 1
+    until Controls.read() == 0 or frames >= 90
     oldpad = 0
     prev_up, prev_down, prev_left, prev_right = false, false, false, false
     hold_up, hold_down, hold_left, hold_right = 0, 0, 0, 0
@@ -636,10 +651,18 @@ local function patch_selected_title(new_title)
     backup_before_patch()
 
     local db = open_db()
+    if db == nil then
+        status = "改名失败：app.db 打开失败（可能被系统占用）"
+        return false
+    end
     local q = "UPDATE tbl_appinfo_icon SET title = '" .. sql_escape(new_title) ..
               "' WHERE titleId = '" .. sql_escape(row.titleId) .. "'"
-    Database.execQuery(db, q)
-    Database.close(db)
+    local ok = pcall(Database.execQuery, db, q)
+    pcall(Database.close, db)
+    if not ok then
+        status = "改名失败：写入 app.db 失败（可能被系统占用）"
+        return false
+    end
 
     row.title = new_title
     pending_reboot = true
@@ -699,9 +722,16 @@ local function ask_for_title(current_title)
         return nil
     end
 
+    local kb_frames = 0
     while true do
         draw()
         local st = Keyboard.getState()
+        kb_frames = kb_frames + 1
+        if kb_frames > 10800 then
+            pcall(Keyboard.clear)
+            status = "输入超时，已取消"
+            return nil
+        end
         if st == FINISHED then
             local text = Keyboard.getInput()
             Keyboard.clear()
